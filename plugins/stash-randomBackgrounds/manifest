@@ -1,0 +1,12 @@
+id: stash-randomBackgrounds
+name: stash-randomBackgrounds
+metadata:
+  description: Random and context-specific backgrounds with integrated View BG spotlight
+version: 1.1.0
+date: "2026-12-05 15:48:00"
+requires: []
+source_repository: https://raw.githubusercontent.com/bprpisync/stash/main/plugins/index.yml
+files:
+- stash-randomBackgrounds.js
+- stash-randomBackgrounds.yml
+- assets\empty.txt

@@ -1,4 +1,8 @@
-console.log('randomBackgrounds running');
+(() => {
+"use strict";
+if (window.__stashRandomBackgroundsCombined) return;
+window.__stashRandomBackgroundsCombined = true;
+console.log("[Random Backgrounds] v1.1.0 loaded");
 
 const GRAPHQL_URL = "/graphql";
 
@@ -63,12 +67,12 @@ async function graphql(query, variables = {}) {
         })
     });
 
+    if (!res.ok) throw new Error(`GraphQL HTTP ${res.status}`);
     const json = await res.json();
 
     if (json.errors) {
         console.error("GraphQL errors:", json.errors);
     }
-    console.log("GraphQL response:", json);
 
     return json.data;
 }
@@ -77,6 +81,7 @@ function randomItem(arr) {
     return arr[Math.floor(Math.random() * arr.length)];
 }
 
+function injectBackgroundStyles() {
 if (!document.getElementById("stash-background-style")) {
     const style = document.createElement("style");
     style.id = "stash-background-style";
@@ -98,6 +103,7 @@ if (!document.getElementById("stash-background-style")) {
     `;
 
     document.head.appendChild(style);
+}
 }
 
 /**
@@ -159,8 +165,6 @@ async function getFallbackImages() {
         tagId
     });
 
-    console.log("Background tag ID:", tagId);
-    console.log("Image query result:", data);
     return data?.findImages?.images || [];
 }
 
@@ -303,59 +307,184 @@ async function getContextImages(context) {
     }
 }
 
-async function setBackground() {
 
-    console.log("Background update:", location.pathname);
-    const context = getPageContext();
+// The displayed background is the single source of truth for View BG.
+let currentBackground = null;
+let revision = 0;
+let currentUrl = null;
+let activeOverlay = null;
+let lastButton = null;
+const BUTTON_ID = "stash-random-backgrounds-view";
+const OVERLAY_ID = "stash-random-backgrounds-spotlight";
 
-    let images = [];
-
-    // Home page = random background-tagged image
-    if (context.type === "home") {
-        images = await getFallbackImages();
-    } else {
-        images = await getContextImages(context);
-
-        // Fallback if no matches
-        if (!images.length) {
-            images = await getFallbackImages();
-        }
+function updateButton() {
+    const button = document.getElementById(BUTTON_ID);
+    if (button) {
+        button.disabled = !currentBackground;
+        button.title = currentBackground ? "View current background" : "No background available";
     }
-
-    if (!images.length) {
-        console.warn("No background images found.");
-        return;
-    }
-
-    const image = randomItem(images);
-
-    const url =
-        image.paths.image ||
-        image.paths.thumbnail;
-
-    /*document.body.style.backgroundImage = `url("${url}")`;
-    document.body.style.backgroundSize = "cover";
-    document.body.style.backgroundPosition = "center";
-    document.body.style.backgroundAttachment = "fixed";
-    document.body.style.backgroundRepeat = "no-repeat";*/
-
-
-    document.body.style.setProperty(
-        "--stash-bg-image",
-        `url("${url}")`
-    );
-
-    sessionStorage.setItem('curbgurl', url);
-
 }
 
-let currentUrl = location.href;
+function injectSpotlightStyles() {
+    const id = "stash-random-backgrounds-spotlight-style";
+    if (document.getElementById(id)) return;
+    const style = document.createElement("style");
+    style.id = id;
+    style.textContent = `
+        #${OVERLAY_ID} {
+            position: fixed; inset: 0; z-index: 999999;
+            background: rgba(0,0,0,.95);
+            display: flex; align-items: center; justify-content: center;
+            animation: stashRandomBgFade .25s ease;
+        }
+        @keyframes stashRandomBgFade { from { opacity: 0; } to { opacity: 1; } }
+        #${OVERLAY_ID} .rb-panel {
+            width: 96vw; height: 96vh; box-sizing: border-box;
+            padding-top: 40px; min-height: 0;
+            display: flex; align-items: center; justify-content: center;
+            pointer-events: none;
+        }
+        #${OVERLAY_ID} .rb-image {
+            max-width: 100%; max-height: 100%; width: auto; height: auto;
+            object-fit: contain; pointer-events: auto;
+        }
+        #${OVERLAY_ID} .rb-close {
+            position: absolute; top: 8px; right: 20px; z-index: 1;
+            border: none; background: transparent; color: white;
+            font-size: 2rem; cursor: pointer; line-height: 1.2;
+        }
+        #${OVERLAY_ID} .rb-error { color: white; text-align: center; }
+    `;
+    document.head.appendChild(style);
+}
 
-setBackground();
+function closeSpotlight() {
+    if (!activeOverlay) return;
+    activeOverlay.remove();
+    activeOverlay = null;
+    document.removeEventListener("keydown", onSpotlightKey, true);
+    if (lastButton?.isConnected) lastButton.focus();
+    lastButton = null;
+}
 
-setInterval(() => {
-    if (location.href !== currentUrl) {
-        currentUrl = location.href;
-        setBackground();
+function onSpotlightKey(event) {
+    if (event.key === "Escape" && activeOverlay) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeSpotlight();
     }
-}, 500);
+}
+
+function openSpotlight(button) {
+    if (!currentBackground || activeOverlay) return;
+    injectSpotlightStyles();
+    const overlay = document.createElement("div");
+    overlay.id = OVERLAY_ID;
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", "Current background");
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "rb-close";
+    close.textContent = "×";
+    close.setAttribute("aria-label", "Close background spotlight");
+    close.addEventListener("click", closeSpotlight);
+    const panel = document.createElement("div");
+    panel.className = "rb-panel";
+    const image = document.createElement("img");
+    image.className = "rb-image";
+    image.alt = "Current background";
+    image.addEventListener("error", () => {
+        const message = document.createElement("div");
+        message.className = "rb-error";
+        message.textContent = "Could not load the current background image.";
+        image.replaceWith(message);
+    }, { once: true });
+    // Snapshot the exact same URL used by the background, not a new random image.
+    image.src = currentBackground;
+    panel.appendChild(image);
+    overlay.append(close, panel);
+    overlay.addEventListener("click", event => {
+        if (event.target === overlay) closeSpotlight();
+    });
+    lastButton = button;
+    activeOverlay = overlay;
+    document.body.appendChild(overlay);
+    document.addEventListener("keydown", onSpotlightKey, true);
+    close.focus();
+}
+
+function injectViewButton() {
+    if (document.getElementById(BUTTON_ID)) return;
+    // Original Stash navbar selector, with a less class-order-dependent fallback.
+    const nav = document.querySelector(".navbar-buttons.flex-row.ml-auto.order-xl-2.navbar-nav")
+        || document.querySelector(".navbar-buttons.navbar-nav")
+        || document.querySelector(".navbar-buttons");
+    if (!nav) return;
+    const container = document.createElement("div");
+    container.className = "mr-2";
+    const button = document.createElement("button");
+    button.id = BUTTON_ID;
+    button.type = "button";
+    button.className = "btn btn-primary";
+    button.textContent = "View BG";
+    button.addEventListener("click", () => openSpotlight(button));
+    container.appendChild(button);
+    nav.appendChild(container);
+    updateButton();
+}
+
+async function setBackground() {
+    const request = ++revision;
+    const requestedUrl = location.href;
+    const context = getPageContext();
+    let images = [];
+    try {
+        if (context.type === "home") {
+            images = await getFallbackImages();
+        } else {
+            images = await getContextImages(context);
+            if (!images.length) images = await getFallbackImages();
+        }
+        // Do not let a slow response for a previous page overwrite the current page.
+        if (request !== revision || requestedUrl !== location.href) return;
+        const candidates = images.filter(image => image?.paths?.image || image?.paths?.thumbnail);
+        if (!candidates.length) {
+            console.warn("[Random Backgrounds] No background images found.");
+            return;
+        }
+        const image = randomItem(candidates);
+        const url = image.paths.image || image.paths.thumbnail;
+        // JSON string escaping keeps the URL safely quoted in the CSS value.
+        document.body.style.setProperty("--stash-bg-image", `url(${JSON.stringify(url)})`);
+        currentBackground = url;
+        // Kept for compatibility with other custom scripts.
+        try { sessionStorage.setItem("curbgurl", url); } catch (error) {
+            console.warn("[Random Backgrounds] sessionStorage unavailable", error);
+        }
+        updateButton();
+    } catch (error) {
+        if (request === revision) console.error("[Random Backgrounds] Background update failed", error);
+    }
+}
+
+function initialize() {
+    injectBackgroundStyles();
+    injectViewButton();
+    currentUrl = location.href;
+    setBackground();
+    // Stash is an SPA: reinsert the button if React replaces the navbar.
+    setInterval(() => {
+        injectViewButton();
+        if (location.href !== currentUrl) {
+            currentUrl = location.href;
+            closeSpotlight();
+            setBackground();
+        }
+    }, 500);
+}
+
+if (document.body) initialize();
+else document.addEventListener("DOMContentLoaded", initialize, { once: true });
+
+})();

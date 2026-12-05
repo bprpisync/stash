@@ -1,6 +1,6 @@
 name: "Random Backgrounds"
-description: "Changes the stash background to a random image of your choosing with the 'background' tag"
-version: "1.0.1"
+description: "Changes the Stash background to a random image and opens the current background in a spotlight via View BG"
+version: "1.1.0"
 
 ui:
   javascript:
