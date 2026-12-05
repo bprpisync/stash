@@ -169,6 +169,8 @@ This makes the background feel connected to the content you are browsing.
 
 ![Context-aware performer background](docs/images/randombg/randombg_1.png)
 
+Also view current background fullscreen without UI with the button in the top right!
+
 ## How to use
 
 1. Install **Random Backgrounds** from this plugin repository.
